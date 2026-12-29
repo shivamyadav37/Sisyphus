@@ -1,0 +1,4 @@
+module ArchiveReader {
+    header "ArchiveReader.h"
+    export *
+}
