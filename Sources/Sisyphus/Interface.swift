@@ -2,6 +2,12 @@ import SwiftUI
 
 private typealias ViewState<Value> = SwiftUI.State<Value>
 
+private let appLogo: NSImage? = {
+    guard let image = Bundle.main.image(forResource: "logo") else { return nil }
+    image.isTemplate = true
+    return image
+}()
+
 struct RootView: View {
     @ObservedObject var library: Library
     @AppStorage("readingTheme") private var theme = ReadingTheme.parchment
@@ -15,7 +21,14 @@ struct RootView: View {
             } else {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Sisyphus", systemImage: "mountain.2.fill").font(.system(size: 23, weight: .medium, design: .serif)).foregroundStyle(theme.accent)
+                        HStack(spacing: 9) {
+                            if let appLogo {
+                                Image(nsImage: appLogo).renderingMode(.template).resizable().scaledToFit().frame(width: 30, height: 30).accessibilityHidden(true)
+                            } else {
+                                Image(systemName: "mountain.2.fill")
+                            }
+                            Text("Sisyphus").font(.system(size: 23, weight: .medium, design: .serif))
+                        }.foregroundStyle(theme.accent)
                             .padding(.bottom, 35)
                         Text("LIBRARY").font(.caption2.weight(.semibold)).tracking(1.6).foregroundStyle(.secondary).padding(.bottom, 6)
                         ForEach(["All books","PDF","EPUB","Text"], id: \.self) { item in
