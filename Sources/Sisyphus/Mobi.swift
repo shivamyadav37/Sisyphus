@@ -380,8 +380,10 @@ enum Mobi {
                   String(bytes: huff.prefix(4), encoding: .ascii) == "HUFF" else {
                 throw ReaderError("Missing HUFF compression header.")
             }
-            let off1 = Int(readU32(huff, at: 16))
-            let off2 = Int(readU32(huff, at: 20))
+            // HUFF header: "HUFF", header length (24), then table offsets at 8 and 12.
+            // (Matches calibre/KindleUnpack huffcdic implementations.)
+            let off1 = Int(readU32(huff, at: 8))
+            let off2 = Int(readU32(huff, at: 12))
             guard off1 >= 0, off2 >= 0,
                   off1 <= huff.count, huff.count - off1 >= 256 * 4,
                   off2 <= huff.count, huff.count - off2 >= 64 * 4 else {
@@ -418,8 +420,12 @@ enum Mobi {
                 let phraseCount = Int(readU32(cdic, at: 8))
                 bits = Int(readU32(cdic, at: 12))
                 guard bits >= 0 && bits <= 24 else { throw ReaderError("Invalid CDIC index width.") }
-                let localCount = min(phraseCount - dicts.count * (1 << bits), 1 << bits)
-                guard localCount >= 0, headerLen + localCount * 2 <= cdic.count else {
+                // The phrase count in each CDIC header is the cumulative total across all
+                // CDIC records; subtract the phrases actually loaded so far (calibre/KindleUnpack).
+                let loaded = dicts.reduce(0) { $0 + $1.phrases.count }
+                let remaining = phraseCount - loaded
+                let localCount = max(0, min(1 << bits, remaining))
+                guard remaining >= 0, headerLen + localCount * 2 <= cdic.count else {
                     throw ReaderError("Truncated CDIC offset table.")
                 }
                 var phrases: [Data] = []

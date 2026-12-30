@@ -49,16 +49,22 @@ struct ComicReader: View {
     private var visibleIndices: [Int] {
         guard !book.chapters.isEmpty else { return [] }
         let current = min(max(0, book.place.section), book.chapters.count - 1)
-        if !spread || current == 0 || current + 1 >= book.chapters.count {
-            return [current]
-        }
+        guard spread else { return [current] }
         // Keep cover (0) solo, then pair (1,2), (3,4), ...
-        let left = current % 2 == 1 ? current : current - 1
+        let pair = ComicReader.spreadPair(current: current, count: book.chapters.count)
+        return rtl && pair.count > 1 ? pair.reversed() : pair
+    }
+
+    /// Pages shown for `current` in two-page mode, in ascending index order.
+    /// Cover (0) is solo; remaining pages pair as (1,2), (3,4), ...; when the total
+    /// count is even the final odd index is an unpaired page returned on its own.
+    static func spreadPair(current: Int, count: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let c = min(max(0, current), count - 1)
+        if c == 0 { return [0] }
+        let left = c % 2 == 1 ? c : c - 1
         let right = left + 1
-        if right < book.chapters.count {
-            return rtl ? [right, left] : [left, right]
-        }
-        return [left]
+        return right < count ? [left, right] : [left]
     }
 
     private func pageURL(_ index: Int) -> URL {
@@ -98,12 +104,22 @@ struct ComicReader: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .frame(width: viewportW * 0.22)
-                        .onTapGesture { onStep(rtl ? 1 : -1) }
+                        .onTapGesture {
+                            let direction = rtl ? 1 : -1
+                            if ComicReader.canStep(from: book.place.section, by: direction, count: book.count, spread: spread) {
+                                onStep(direction)
+                            }
+                        }
                     Spacer(minLength: 0)
                     Color.clear
                         .contentShape(Rectangle())
                         .frame(width: viewportW * 0.22)
-                        .onTapGesture { onStep(rtl ? -1 : 1) }
+                        .onTapGesture {
+                            let direction = rtl ? -1 : 1
+                            if ComicReader.canStep(from: book.place.section, by: direction, count: book.count, spread: spread) {
+                                onStep(direction)
+                            }
+                        }
                 }
             }
             .onAppear { prefetchAround(book.place.section) }
@@ -166,15 +182,12 @@ struct ComicReader: View {
     static func pageLabel(section: Int, count: Int, spread: Bool) -> String {
         guard count > 0 else { return "Page 0 of 0" }
         let current = min(max(0, section), count - 1)
-        if !spread || current == 0 || current + 1 >= count {
-            return "Page \(current + 1) of \(count)"
+        guard spread else { return "Page \(current + 1) of \(count)" }
+        let pair = spreadPair(current: current, count: count)
+        if pair.count == 2 {
+            return "Pages \(pair[0] + 1)–\(pair[1] + 1) of \(count)"
         }
-        let left = current % 2 == 1 ? current : current - 1
-        let right = left + 1
-        if right < count {
-            return "Pages \(left + 1)–\(right + 1) of \(count)"
-        }
-        return "Page \(left + 1) of \(count)"
+        return "Page \(pair[0] + 1) of \(count)"
     }
 }
 

@@ -131,6 +131,7 @@ struct FlowReader: NSViewRepresentable {
       }return i;
     }
     function restore(i,f){if(i<=0){let max=Math.max(0,document.documentElement.scrollHeight-innerHeight);scrollTo(0,f>0&&max>0?Math.max(0,Math.min(1,f))*max:0);return} let w=texts(),n;while(n=w.nextNode()){if(i<n.length){let r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);scrollBy(0,r.getBoundingClientRect().top);break}i-=n.length}}
+    function scrollToAnchor(a){if(!a)return;var el=document.getElementById(a)||document.getElementsByName(a)[0];if(!el&&window.CSS&&CSS.escape){try{el=document.querySelector('#'+CSS.escape(a))}catch(e){}}if(el){el.scrollIntoView()}}
     function resize(s){document.documentElement.style.fontSize=s+'px';document.body.style.setProperty('font-size',s+'px','important')}
     function report(){window.webkit.messageHandlers.position.postMessage({path:decodeURIComponent(location.pathname.slice(1)),character:locate(),offset:scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight)})}
     let ticking=false;addEventListener('scroll',()=>{if(!ticking){ticking=true;requestAnimationFrame(()=>{report();ticking=false})}});
@@ -151,6 +152,7 @@ struct FlowReader: NSViewRepresentable {
         var ready = false
         var configured = false
         var pending: Place
+        var pendingAnchor: String?
         var world = WKContentWorld.world(name: "SisyphusReader")
         init(_ parent: FlowReader) { p = parent; token = p.jump; size = p.size; pending = p.book.place; findID = p.find.id }
         func load(_ v: WKWebView, _ place: Place) {
@@ -158,6 +160,7 @@ struct FlowReader: NSViewRepresentable {
             pending = place
             section = place.section
             ready = false
+            pendingAnchor = nil
             guard p.book.chapters.indices.contains(section) else { return }
             var url = URLComponents()
             url.scheme = "book"; url.host = "local"; url.path = "/" + p.book.chapters[section].path
@@ -167,12 +170,20 @@ struct FlowReader: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard p.book.chapters.indices.contains(section), webView.url?.path == "/" + p.book.chapters[section].path else { return }
             ready = true
-            run(webView, "resize(\(size));restore(\(pending.character),\(pending.offset))")
+            var script = "resize(\(size));restore(\(pending.character),\(pending.offset))"
+            if let anchor = pendingAnchor,
+               let data = try? JSONEncoder().encode(anchor),
+               let literal = String(data: data, encoding: .utf8) {
+                script += ";scrollToAnchor(\(literal))"
+            }
+            pendingAnchor = nil
+            run(webView, script)
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url, url.scheme == "book", url.host == "local", action.targetFrame?.isMainFrame == true else { decisionHandler(.cancel); return }
             if action.navigationType == .linkActivated, let i = p.book.chapters.firstIndex(where: { "/" + $0.path == url.path }), i != section {
                 section = i; pending = Place(section: i); ready = false
+                pendingAnchor = URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment
                 p.library.record(pending, book: p.book.id)
             }
             decisionHandler(p.book.chapters.contains { "/" + $0.path == url.path } ? .allow : .cancel)

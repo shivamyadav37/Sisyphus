@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import Testing
 @testable import Sisyphus
 
@@ -46,6 +47,8 @@ final class FormatTests {
         encryption: UInt16 = 0,
         version: UInt32 = 6,
         firstImageIndex: Int = -1,
+        huffOffset: Int = -1,
+        huffCount: Int = 0,
         fdstOffset: Int = -1,
         fdstCount: Int = 0,
         exth: [(UInt32, Data)] = []
@@ -66,7 +69,9 @@ final class FormatTests {
         rec.replaceSubrange(36..<40, with: u32(version))
         let imgVal = firstImageIndex >= 0 ? UInt32(firstImageIndex) : UInt32.max
         rec.replaceSubrange(108..<112, with: u32(imgVal))
-        rec.replaceSubrange(112..<116, with: u32(UInt32.max))
+        let huffVal = huffOffset >= 0 ? UInt32(huffOffset) : UInt32.max
+        rec.replaceSubrange(112..<116, with: u32(huffVal))
+        rec.replaceSubrange(116..<120, with: u32(UInt32(huffCount)))
         rec.replaceSubrange(128..<132, with: u32(exth.isEmpty ? 0 : 0x40))
         if fdstOffset >= 0 {
             rec.replaceSubrange(192..<196, with: u32(UInt32(fdstOffset)))
@@ -233,6 +238,36 @@ final class FormatTests {
         #expect(ComicReader.stepTarget(from: 2, by: -1, count: 3, spread: true) == 0)
     }
 
+    @Test func comicSpreadPairsKeepOddCountLastPageTogether() {
+        // Cover (0) solo, then (1,2), (3,4), ...
+        #expect(ComicReader.spreadPair(current: 0, count: 5) == [0])
+        // Odd total: the final even index is the right page of a complete spread.
+        #expect(ComicReader.spreadPair(current: 2, count: 3) == [1, 2])
+        #expect(ComicReader.pageLabel(section: 2, count: 3, spread: true) == "Pages 2–3 of 3")
+        #expect(ComicReader.spreadPair(current: 4, count: 5) == [3, 4])
+        #expect(ComicReader.pageLabel(section: 4, count: 5, spread: true) == "Pages 4–5 of 5")
+        // Even total: the final odd index is the unpaired orphan page.
+        #expect(ComicReader.spreadPair(current: 3, count: 4) == [3])
+        #expect(ComicReader.pageLabel(section: 3, count: 4, spread: true) == "Page 4 of 4")
+        // Single-page mode always reports the individual page.
+        #expect(ComicReader.pageLabel(section: 2, count: 3, spread: false) == "Page 3 of 3")
+        // The last spread's right edge cannot step forward.
+        #expect(ComicReader.canStep(from: 2, by: 1, count: 3, spread: true) == false)
+    }
+
+    @Test @MainActor func bookmarkNumbersDoNotCollideAfterDeletion() throws {
+        let library = Library(root: root)
+        library.books = [Book(id: UUID(), title: "B", author: "", format: "PDF", chapters: [], count: 3)]
+        library.selected = library.books[0].id
+        library.bookmark()
+        library.bookmark()
+        let firstID = try #require(library.books[0].marks.first?.id)
+        library.removeBookmark(firstID)
+        library.bookmark()
+        let names = library.books[0].marks.map(\.name)
+        #expect(Set(names).count == names.count)
+    }
+
     @Test func emptyComicArchiveFailsCleanly() throws {
         let archive = root.appendingPathComponent("empty.cbz")
         try makeZip(at: archive, contents: [("notes.txt", Data("no images".utf8))])
@@ -283,5 +318,53 @@ final class FormatTests {
         indirect.append(u16(2))
         try indirect.write(to: indirectURL)
         #expect(throws: (any Error).self) { try Library.read(indirectURL, into: root) }
+    }
+
+    @Test func huffCdicCompressionUsesCanonicalTableOffsets() throws {
+        // A minimal HUFF/CDIC stream. The HUFF table offsets live at header bytes 8 and 12
+        // (per calibre/KindleUnpack); bytes 16..23 are reserved and deliberately poisoned so
+        // a reader that mistakes them for offsets rejects an otherwise valid record.
+        var huff = Data(repeating: 0, count: 24 + 256 * 4 + 64 * 4)
+        huff.replaceSubrange(0..<4, with: Data("HUFF".utf8))
+        huff.replaceSubrange(4..<8, with: u32(24))
+        huff.replaceSubrange(8..<12, with: u32(24))          // table 1 (256 entries)
+        huff.replaceSubrange(12..<16, with: u32(24 + 1024))  // table 2 (32 min/max pairs)
+        huff.replaceSubrange(16..<20, with: u32(0xFFFF_FFFF))
+        huff.replaceSubrange(20..<24, with: u32(0xFFFF_FFFF))
+
+        // One raw phrase "A"; zeroed HUFF tables decode each consumed bit to phrase 0.
+        var cdic = Data()
+        cdic.append(Data("CDIC".utf8))
+        cdic.append(u32(16))
+        cdic.append(u32(1))   // cumulative phrase count
+        cdic.append(u32(0))   // index bits
+        cdic.append(u16(2))   // phrase offset relative to the offset table at byte 16
+        cdic.append(u16(0x8000 | 1))
+        cdic.append(0x41)
+
+        let header = buildMobiHeader(compression: 17480, textLength: 0, textRecordCount: 1,
+                                     version: 6, firstImageIndex: -1, huffOffset: 2, huffCount: 2)
+        let textRecord = Data(repeating: 0, count: 4) // 32 one-bit symbols -> 32 copies
+        let pdb = buildPDB(name: "huff", records: [header, textRecord, huff, cdic])
+        let file = root.appendingPathComponent("huff.mobi")
+        try pdb.write(to: file)
+
+        let book = try Library.read(file, into: root)
+        #expect(book.format == "MOBI")
+        #expect(book.chapters.count == 1)
+        let chapter = try String(contentsOf: root.appendingPathComponent("\(book.id.uuidString)/ch-0001.html"))
+        #expect(chapter.contains("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+    }
+
+    @Test func injectedReaderJavaScriptParsesForEveryTheme() throws {
+        for theme in ReadingTheme.allCases {
+            let context = try #require(JSContext())
+            var parseError: String?
+            context.exceptionHandler = { _, exception in parseError = exception?.toString() }
+            // Wrap in an uninvoked function so the body is fully parsed without touching
+            // browser globals (document/window), which do not exist in JavaScriptCore.
+            context.evaluateScript("(function () { \(FlowReader.script(theme)) })")
+            #expect(parseError == nil, "Reader script for \(theme.name) failed to parse: \(parseError ?? "")")
+        }
     }
 }

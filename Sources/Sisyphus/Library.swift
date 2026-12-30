@@ -437,7 +437,11 @@ private struct LibraryIndex: Codable {
         b.place = b.clamped(b.place)
         let section = b.place.section
         let name = b.isPaged ? "Page \(section + 1)" : (b.chapters.indices.contains(section) ? b.chapters[section].title : "Section \(section + 1)")
-        b.marks.append(Mark(name: "\(name) · \(b.marks.count + 1)", place: b.place))
+        let usedNames = Set(b.marks.map(\.name))
+        var number = b.marks.count + 1
+        var label = "\(name) · \(number)"
+        while usedNames.contains(label) { number += 1; label = "\(name) · \(number)" }
+        b.marks.append(Mark(name: label, place: b.place))
         books[i] = b
         save()
     }
