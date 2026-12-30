@@ -132,6 +132,215 @@ enum Epub {
     }
 }
 
+enum HtmlBook {
+    static func parse(source: URL, into dir: URL, id: UUID, fallback: String) throws -> Book {
+        let data = try Data(contentsOf: source)
+        let raw = decodeText(data)
+        let title = extractTitle(from: raw) ?? fallback
+        let author = extractAuthor(from: raw) ?? ""
+        let normalized = normalizeUTF8(raw)
+        try normalized.write(to: dir.appendingPathComponent("book.html"), atomically: true, encoding: .utf8)
+        return Book(id: id, title: title, author: author, format: "HTML", chapters: [Chapter(title: title, path: "book.html")], count: 1)
+    }
+
+    static func decodeText(_ data: Data) -> String {
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]),
+           let utf16 = String(data: data, encoding: .utf16) {
+            return utf16
+        }
+        if let utf8 = String(data: data, encoding: .utf8) {
+            return utf8
+        }
+        return String(data: data, encoding: .windowsCP1252)
+            ?? String(data: data, encoding: .isoLatin1)
+            ?? ""
+    }
+
+    private static func normalizeUTF8(_ html: String) -> String {
+        var result = html
+        // Drop conflicting charset declarations so WebKit always parses our UTF-8 copy properly.
+        if let charsetMeta = try? NSRegularExpression(pattern: #"<meta\b[^>]*\bcharset\s*=[^>]*>"#, options: [.caseInsensitive]) {
+            result = charsetMeta.stringByReplacingMatches(in: result, range: NSRange(location: 0, length: (result as NSString).length), withTemplate: "")
+        }
+        if let headRegex = try? NSRegularExpression(pattern: #"<head\b[^>]*>"#, options: [.caseInsensitive]),
+           let match = headRegex.firstMatch(in: result, range: NSRange(location: 0, length: (result as NSString).length)) {
+            let insertAt = match.range.location + match.range.length
+            result = (result as NSString).replacingCharacters(in: NSRange(location: insertAt, length: 0), with: "<meta charset=\"utf-8\">")
+            return result
+        }
+        if result.range(of: "<html", options: .caseInsensitive) != nil {
+            if let htmlRegex = try? NSRegularExpression(pattern: #"<html\b[^>]*>"#, options: [.caseInsensitive]),
+               let match = htmlRegex.firstMatch(in: result, range: NSRange(location: 0, length: (result as NSString).length)) {
+                let insertAt = match.range.location + match.range.length
+                return (result as NSString).replacingCharacters(in: NSRange(location: insertAt, length: 0), with: "<head><meta charset=\"utf-8\"></head>")
+            }
+        }
+        return "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>\(result)</body></html>"
+    }
+
+    private static func extractTitle(from html: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"<title\b[^>]*>(.*?)</title>"#, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+              let match = regex.firstMatch(in: html, range: NSRange(location: 0, length: (html as NSString).length)) else {
+            return nil
+        }
+        let raw = (html as NSString).substring(with: match.range(at: 1))
+        let clean = Mobi.unescapeHTML(raw)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return clean.isEmpty ? nil : clean
+    }
+
+    private static func extractAuthor(from html: String) -> String? {
+        guard let metaRegex = try? NSRegularExpression(pattern: #"<meta\b[^>]*>"#, options: [.caseInsensitive]) else { return nil }
+        let ns = html as NSString
+        for match in metaRegex.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            let tag = ns.substring(with: match.range)
+            guard let name = attribute("name", in: tag), name.lowercased() == "author",
+                  let content = attribute("content", in: tag) else { continue }
+            let clean = Mobi.unescapeHTML(content).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { return clean }
+        }
+        return nil
+    }
+
+    private static func attribute(_ key: String, in tag: String) -> String? {
+        let pattern = #"\b\#(key)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)) else {
+            return nil
+        }
+        let ns = tag as NSString
+        for group in 1...3 {
+            let range = match.range(at: group)
+            if range.location != NSNotFound { return ns.substring(with: range) }
+        }
+        return nil
+    }
+}
+
+enum DjVu {
+    static func parse(source: URL, into dir: URL, id: UUID, fallback: String) throws -> Book {
+        let dest = dir.appendingPathComponent("book.djvu")
+        try FileManager.default.copyItem(at: source, to: dest)
+        let pageCount = try inspectPageCount(dest)
+        return Book(id: id, title: fallback, author: "", format: "DJVU", chapters: [], count: pageCount)
+    }
+
+    static func inspectPageCount(_ url: URL) throws -> Int {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard data.count >= 16 else { throw ReaderError("Invalid or truncated DjVu file.") }
+        let magic = String(bytes: data[0..<4], encoding: .ascii)
+        let form = String(bytes: data[4..<8], encoding: .ascii)
+        let kind = String(bytes: data[12..<16], encoding: .ascii)
+        guard magic == "AT&T", form == "FORM", (kind == "DJVU" || kind == "DJVM") else {
+            throw ReaderError("This file is not a valid DjVu document.")
+        }
+        if kind == "DJVU" { return 1 }
+        guard data.count >= 27, String(bytes: data[16..<20], encoding: .ascii) == "DIRM" else {
+            throw ReaderError("This multi-page DjVu document is missing its DIRM index.")
+        }
+        let dflags = data[24]
+        guard (dflags & 0x80) != 0 else {
+            throw ReaderError("Indirect multi-file DjVu documents are not supported. Use a bundled .djvu file.")
+        }
+        let nfiles = Int((UInt16(data[25]) << 8) | UInt16(data[26]))
+        guard nfiles > 0, data.count >= 27 + nfiles * 4 else {
+            throw ReaderError("This DjVu directory index is truncated.")
+        }
+        var pages = 0
+        for i in 0..<nfiles {
+            let p = 27 + i * 4
+            let offset = Int((UInt32(data[p]) << 24) | (UInt32(data[p + 1]) << 16) | (UInt32(data[p + 2]) << 8) | UInt32(data[p + 3]))
+            if offset >= 0, offset + 12 <= data.count,
+               String(bytes: data[offset..<(offset + 4)], encoding: .ascii) == "FORM",
+               String(bytes: data[(offset + 8)..<(offset + 12)], encoding: .ascii) == "DJVU" {
+                pages += 1
+            }
+        }
+        guard pages > 0 else { throw ReaderError("This DjVu document contains no readable pages.") }
+        return pages
+    }
+}
+
+enum Comic {
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif"]
+
+    static func parse(source: URL, into dir: URL, id: UUID, fallback: String, format: String) throws -> Book {
+        let fm = FileManager.default
+        let staging = dir.appendingPathComponent("staging", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+
+        let status = extract_archive(source.path, staging.path)
+        if status == -2 {
+            throw ReaderError("This comic archive is encrypted and cannot be opened.")
+        }
+        guard status == 0 else {
+            throw ReaderError("Could not unpack this comic archive.")
+        }
+
+        var foundImages: [(rel: String, url: URL)] = []
+        var comicInfoURL: URL?
+        let basePrefix = staging.standardizedFileURL.path + "/"
+
+        if let enumerator = fm.enumerator(at: staging, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: []) {
+            for case let fileURL as URL in enumerator {
+                let std = fileURL.standardizedFileURL
+                guard std.path.hasPrefix(basePrefix) else { continue }
+                let rel = String(std.path.dropFirst(basePrefix.count))
+                let parts = rel.split(separator: "/")
+                if parts.contains("__MACOSX") || parts.contains(where: { $0.hasPrefix(".") }) { continue }
+                guard let values = try? std.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                      values.isRegularFile == true, (values.fileSize ?? 0) > 0 else { continue }
+                let name = std.lastPathComponent.lowercased()
+                if name == "comicinfo.xml" && comicInfoURL == nil {
+                    comicInfoURL = std
+                } else if imageExtensions.contains(std.pathExtension.lowercased()) {
+                    foundImages.append((rel, std))
+                }
+            }
+        }
+
+        foundImages.sort { $0.rel.localizedStandardCompare($1.rel) == .orderedAscending }
+        guard !foundImages.isEmpty else {
+            throw ReaderError("This comic archive contains no supported images.")
+        }
+
+        let pagesDir = dir.appendingPathComponent("pages", isDirectory: true)
+        try fm.createDirectory(at: pagesDir, withIntermediateDirectories: false)
+
+        var chapters: [Chapter] = []
+        chapters.reserveCapacity(foundImages.count)
+        for (index, item) in foundImages.enumerated() {
+            let ext = item.url.pathExtension.lowercased()
+            let fileName = String(format: "%04d.%@", index + 1, ext)
+            let relPath = "pages/\(fileName)"
+            try fm.moveItem(at: item.url, to: pagesDir.appendingPathComponent(fileName))
+            chapters.append(Chapter(title: "Page \(index + 1)", path: relPath))
+        }
+
+        let meta = comicInfoURL.flatMap(parseComicInfo)
+        return Book(id: id, title: meta?.title ?? fallback, author: meta?.author ?? "",
+                    format: format, chapters: chapters, count: chapters.count, cover: chapters.first?.path)
+    }
+
+    private static func parseComicInfo(_ url: URL) -> (title: String?, author: String?)? {
+        guard let doc = try? XMLDocument(contentsOf: url, options: [.nodeLoadExternalEntitiesNever]) else { return nil }
+        func field(_ name: String) -> String? {
+            let raw = (try? doc.nodes(forXPath: "/*/*[local-name()='\(name)']").first?.stringValue)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (raw?.isEmpty == false) ? raw : nil
+        }
+        var title = field("Title")
+        if title == nil, let series = field("Series") {
+            title = field("Number").map { "\(series) #\($0)" } ?? series
+        }
+        let author = field("Writer") ?? field("Penciller")
+        return (title, author)
+    }
+}
+
 private struct LibraryIndex: Codable {
     var books: [Book]
     var selected: UUID?
@@ -216,19 +425,29 @@ private struct LibraryIndex: Codable {
         record(place, book: selected)
         jump = UUID()
     }
+    func updateCount(_ count: Int, book id: UUID) {
+        guard count > 0, let i = books.firstIndex(where: { $0.id == id }), books[i].count != count else { return }
+        books[i].count = count
+        books[i].place = books[i].clamped(books[i].place)
+        save()
+    }
     func bookmark() {
         guard let i = books.firstIndex(where: { $0.id == selected }) else { return }
         var b = books[i]
         b.place = b.clamped(b.place)
         let section = b.place.section
-        let name = b.format == "PDF" ? "Page \(section + 1)" : (b.chapters.indices.contains(section) ? b.chapters[section].title : "Section \(section + 1)")
+        let name = b.isPaged ? "Page \(section + 1)" : (b.chapters.indices.contains(section) ? b.chapters[section].title : "Section \(section + 1)")
         b.marks.append(Mark(name: "\(name) · \(b.marks.count + 1)", place: b.place))
         books[i] = b
         save()
     }
     func choose() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = ["pdf", "epub", "txt", "md", "markdown"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = [
+            "pdf", "epub", "mobi", "azw", "azw3", "kf8",
+            "djvu", "djv", "html", "htm", "xhtml",
+            "cbr", "cbz", "txt", "md", "markdown"
+        ].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK { ingest(panel.urls) }
     }
@@ -272,6 +491,18 @@ private struct LibraryIndex: Codable {
             case "epub":
                 guard extract_epub(source.path, dir.path) == 0 else { throw ReaderError("Could not unpack this EPUB.") }
                 return try Epub.parse(root: dir, id: id, fallback: title)
+            case "mobi", "azw":
+                return try Mobi.parse(source: source, into: dir, id: id, fallback: title, preferredFormat: "MOBI")
+            case "azw3", "kf8":
+                return try Mobi.parse(source: source, into: dir, id: id, fallback: title, preferredFormat: "AZW3")
+            case "djvu", "djv":
+                return try DjVu.parse(source: source, into: dir, id: id, fallback: title)
+            case "html", "htm", "xhtml":
+                return try HtmlBook.parse(source: source, into: dir, id: id, fallback: title)
+            case "cbr":
+                return try Comic.parse(source: source, into: dir, id: id, fallback: title, format: "CBR")
+            case "cbz":
+                return try Comic.parse(source: source, into: dir, id: id, fallback: title, format: "CBZ")
             case "pdf":
                 let file = dir.appendingPathComponent("book.pdf")
                 try fm.copyItem(at: source, to: file)
@@ -292,12 +523,18 @@ private struct LibraryIndex: Codable {
                 let html = "<!doctype html><html><head><meta charset='utf-8'></head><body><article style='white-space:pre-wrap'>\(escaped)</article></body></html>"
                 try html.write(to: dir.appendingPathComponent("text.html"), atomically: true, encoding: .utf8)
                 return Book(id: id, title: title, author: "", format: ext == "txt" ? "TXT" : "MD", chapters: [Chapter(title: title, path: "text.html")], count: 1)
-            default: throw ReaderError("Choose a PDF, EPUB, or UTF-8 text file.")
+            default: throw ReaderError("Choose a PDF, EPUB, MOBI, AZW3, DjVu, HTML, CBR/CBZ, or text file.")
             }
         } catch { try? fm.removeItem(at: dir); throw error }
     }
 }
 extension Book {
+    var isPDF: Bool { format == "PDF" }
+    var isDjVu: Bool { format == "DJVU" }
+    var isComic: Bool { format == "CBR" || format == "CBZ" }
+    var isPaged: Bool { isPDF || isDjVu || isComic }
+    var pageUnit: String { isPaged ? "page" : "section" }
+    var pageUnitPlural: String { isPaged ? "pages" : "sections" }
     func clamped(_ place: Place) -> Place {
         var copy = place
         let sections = max(1, chapters.isEmpty ? count : chapters.count)

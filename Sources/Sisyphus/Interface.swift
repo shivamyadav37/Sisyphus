@@ -31,13 +31,13 @@ struct RootView: View {
                         }.foregroundStyle(theme.accent)
                             .padding(.bottom, 35)
                         Text("LIBRARY").font(.caption2.weight(.semibold)).tracking(1.6).foregroundStyle(.secondary).padding(.bottom, 6)
-                        ForEach(["All books","PDF","EPUB","Text"], id: \.self) { item in
+                        ForEach(["All books","PDF","Ebooks","Comics","DJVU","HTML","Text"], id: \.self) { item in
                             Button { filter = item } label: {
                                 HStack {
-                                    Image(systemName: item == "All books" ? "books.vertical" : item == "EPUB" ? "book" : "doc.text").frame(width: 20)
+                                    Image(systemName: iconName(for: item)).frame(width: 20)
                                     Text(item); Spacer()
                                     Text("\(library.books.filter { matches($0,item) }.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                }.padding(9).background(filter == item ? theme.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                }.padding(.horizontal, 9).padding(.vertical, 7).background(filter == item ? theme.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
                             }.buttonStyle(.plain)
                         }
                         Spacer()
@@ -61,7 +61,7 @@ struct RootView: View {
                                 Image(systemName: "book.pages").font(.system(size: 47, weight: .thin)).foregroundStyle(theme.accent)
                                 Text(library.books.isEmpty ? "Open your first book" : "No matching books").font(.system(size: 29, design: .serif))
                                 if library.books.isEmpty {
-                                    Text("Drop a PDF, EPUB, or text file here to start reading.").foregroundStyle(.secondary)
+                                    Text("Drop a PDF, EPUB, MOBI, AZW3, DjVu, HTML, CBR/CBZ, or text file here to start reading.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                                     Button("Choose files…") { library.choose() }.controlSize(.large)
                                 }
                                 Spacer()
@@ -96,10 +96,10 @@ struct RootView: View {
                                                         Spacer()
                                                         Text(book.author).font(.caption).lineLimit(2)
                                                     }.foregroundStyle(.white).padding(16).frame(maxWidth: .infinity, alignment: .leading).frame(height: 200)
-                                                        .background(book.format == "PDF" ? Color(red: 0.45, green: 0.28, blue: 0.23) : Color(red: 0.17, green: 0.29, blue: 0.23), in: RoundedRectangle(cornerRadius: 4))
+                                                        .background(cardColor(for: book.format), in: RoundedRectangle(cornerRadius: 4))
                                                 }
                                                 Text(book.title).font(.headline).lineLimit(1)
-                                                Text("\(book.place.section + 1) of \(book.count) \(book.format == "PDF" ? "pages" : "sections")").font(.caption).foregroundStyle(.secondary)
+                                                Text("\(book.place.section + 1) of \(book.count) \(book.pageUnitPlural)").font(.caption).foregroundStyle(.secondary)
                                             }
                                         }.buttonStyle(.plain).accessibilityLabel("Open \(book.title)")
                                         .contextMenu {
@@ -126,7 +126,34 @@ struct RootView: View {
         .alert("Sisyphus", isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) { Button("OK") { library.error = nil } } message: { Text(library.error ?? "") }
     }
     private func matches(_ b: Book, _ filter: String) -> Bool {
-        filter == "All books" || filter == b.format || (filter == "Text" && ["TXT","MD"].contains(b.format))
+        switch filter {
+        case "All books": return true
+        case "Ebooks": return ["EPUB", "MOBI", "AZW3"].contains(b.format)
+        case "Comics": return ["CBR", "CBZ"].contains(b.format)
+        case "Text": return ["TXT", "MD"].contains(b.format)
+        default: return filter == b.format
+        }
+    }
+    private func iconName(for filter: String) -> String {
+        switch filter {
+        case "All books": return "books.vertical"
+        case "PDF": return "doc.richtext"
+        case "Ebooks": return "book"
+        case "Comics": return "photo.on.rectangle.angled"
+        case "DJVU": return "doc.viewfinder"
+        case "HTML": return "globe"
+        default: return "doc.text"
+        }
+    }
+    private func cardColor(for format: String) -> Color {
+        switch format {
+        case "PDF": return Color(red: 0.45, green: 0.28, blue: 0.23)
+        case "DJVU": return Color(red: 0.27, green: 0.25, blue: 0.39)
+        case "MOBI", "AZW3": return Color(red: 0.33, green: 0.31, blue: 0.18)
+        case "CBR", "CBZ": return Color(red: 0.48, green: 0.22, blue: 0.25)
+        case "HTML": return Color(red: 0.17, green: 0.31, blue: 0.38)
+        default: return Color(red: 0.17, green: 0.29, blue: 0.23)
+        }
     }
     private func cover(for book: Book) -> NSImage? {
         guard let path = book.cover else { return nil }
@@ -153,13 +180,15 @@ private struct Reader: View {
     let book: Book
     @ObservedObject var library: Library
     @Binding var theme: ReadingTheme
+    @AppStorage("comicSpread") private var comicSpread = false
+    @AppStorage("comicRTL") private var comicRTL = false
+    @AppStorage("comicFitWidth") private var comicFitWidth = false
     @ViewState private var zoom = 0
     @ViewState private var find = FindRequest()
     @ViewState private var search = ""
     @ViewState private var feedback = ""
     @ViewState private var searching = false
     @FocusState private var searchFocus: Bool
-    var pdf: Bool { book.format == "PDF" }
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
@@ -167,8 +196,21 @@ private struct Reader: View {
                 Divider().frame(height: 17)
                 Text(book.title).font(.system(size: 17, weight: .medium, design: .serif)).lineLimit(1)
                 Spacer()
+                if book.isComic {
+                    Button { comicSpread.toggle() } label: {
+                        Image(systemName: comicSpread ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                    }.help(comicSpread ? "Single page view" : "Two-page spread").accessibilityLabel("Toggle two-page spread")
+                    Button { comicRTL.toggle() } label: {
+                        Text(comicRTL ? "RTL" : "LTR").font(.caption.monospaced().weight(.semibold))
+                    }.help("Toggle reading direction (LTR / Manga RTL)").accessibilityLabel("Reading direction")
+                    Button { comicFitWidth.toggle() } label: {
+                        Image(systemName: comicFitWidth ? "arrow.left.and.right.square.fill" : "arrow.up.left.and.arrow.down.right")
+                    }.help(comicFitWidth ? "Fit whole page" : "Fit width").accessibilityLabel("Toggle fit width")
+                }
                 ThemeButton(theme: $theme).labelStyle(.iconOnly)
-                Button { searching.toggle(); searchFocus = searching } label: { Image(systemName: "magnifyingglass") }.keyboardShortcut("f").help("Find in \(pdf ? "document" : "section")").accessibilityLabel("Find text")
+                if !book.isComic {
+                    Button { searching.toggle(); searchFocus = searching } label: { Image(systemName: "magnifyingglass") }.keyboardShortcut("f").help("Find in \(book.isPaged ? "document" : "section")").accessibilityLabel("Find text")
+                }
                 Button { library.bookmark() } label: { Image(systemName: "bookmark") }.keyboardShortcut("d").help("Bookmark position").accessibilityLabel("Bookmark position")
                 Menu {
                     if book.marks.isEmpty { Text("No bookmarks") }
@@ -182,33 +224,57 @@ private struct Reader: View {
                 Button { adjust(-1) } label: { Image(systemName: "minus.magnifyingglass") }.keyboardShortcut("-").accessibilityLabel("Decrease size")
                 Button { adjust(1) } label: { Image(systemName: "plus.magnifyingglass") }.keyboardShortcut("=").accessibilityLabel("Increase size")
             }.buttonStyle(.borderless).padding(.horizontal, 20).frame(height: 52)
-            if searching {
+            if searching && !book.isComic {
                 HStack {
-                    TextField(pdf ? "Find in document" : "Find in this section", text: $search).focused($searchFocus).onSubmit { submit() }
+                    TextField(book.isPaged ? "Find in document" : "Find in this section", text: $search).focused($searchFocus).onSubmit { submit() }
                     Button("Find next") { submit() }.disabled(search.isEmpty)
                     Text(feedback).font(.caption)
                     Button("Done") { searching = false }.keyboardShortcut(.escape, modifiers: [])
                 }.padding(.horizontal, 20).padding(.bottom, 10)
             }
             Divider()
-            if pdf { PDFReader(theme: theme, book: book, library: library, jump: library.jump, zoom: zoom, find: find) { feedback = $0 } }
-            else { FlowReader(theme: theme, book: book, library: library, jump: library.jump, size: library.fontSize, find: find) { feedback = $0 } }
+            if book.isPDF {
+                PDFReader(theme: theme, book: book, library: library, jump: library.jump, zoom: zoom, find: find) { feedback = $0 }
+            } else if book.isDjVu {
+                DjVuReader(theme: theme, book: book, library: library, jump: library.jump, zoom: zoom, find: find) { feedback = $0 }
+            } else if book.isComic {
+                ComicReader(theme: theme, book: book, library: library, spread: comicSpread, rtl: comicRTL, fitWidth: comicFitWidth, zoom: zoom) { step($0) }
+            } else {
+                FlowReader(theme: theme, book: book, library: library, jump: library.jump, size: library.fontSize, find: find) { feedback = $0 }
+            }
             Divider()
             HStack {
                 Text(book.format).font(.caption.monospaced()).tracking(1.5)
-                if !pdf {
+                if !book.isPaged {
                     Picker("Contents", selection: Binding(get: { book.place.section }, set: { library.go(Place(section: $0)) })) {
                         ForEach(book.chapters.indices, id: \.self) { i in Text(book.chapters[i].title).tag(i) }
                     }.labelsHidden().fixedSize().frame(maxWidth: 280, alignment: .leading).accessibilityLabel("Table of contents")
                 }
                 Spacer()
-                Button { step(-1) } label: { Image(systemName: "chevron.left") }.disabled(book.place.section <= 0).keyboardShortcut(.leftArrow, modifiers: .command).accessibilityLabel("Previous \(pdf ? "page" : "section")")
-                Text("\(pdf ? "Page" : "Section") \(book.place.section + 1) of \(book.count)").font(.caption.monospacedDigit())
-                Button { step(1) } label: { Image(systemName: "chevron.right") }.disabled(book.place.section + 1 >= book.count).keyboardShortcut(.rightArrow, modifiers: .command).accessibilityLabel("Next \(pdf ? "page" : "section")")
+                if book.isComic && comicRTL {
+                    Button { step(1) } label: { Image(systemName: "chevron.left") }.disabled(!ComicReader.canStep(from: book.place.section, by: 1, count: book.count, spread: comicSpread)).keyboardShortcut(.leftArrow, modifiers: .command).accessibilityLabel("Next page")
+                    Text(ComicReader.pageLabel(section: book.place.section, count: book.count, spread: comicSpread)).font(.caption.monospacedDigit())
+                    Button { step(-1) } label: { Image(systemName: "chevron.right") }.disabled(!ComicReader.canStep(from: book.place.section, by: -1, count: book.count, spread: comicSpread)).keyboardShortcut(.rightArrow, modifiers: .command).accessibilityLabel("Previous page")
+                } else if book.isComic {
+                    Button { step(-1) } label: { Image(systemName: "chevron.left") }.disabled(!ComicReader.canStep(from: book.place.section, by: -1, count: book.count, spread: comicSpread)).keyboardShortcut(.leftArrow, modifiers: .command).accessibilityLabel("Previous page")
+                    Text(ComicReader.pageLabel(section: book.place.section, count: book.count, spread: comicSpread)).font(.caption.monospacedDigit())
+                    Button { step(1) } label: { Image(systemName: "chevron.right") }.disabled(!ComicReader.canStep(from: book.place.section, by: 1, count: book.count, spread: comicSpread)).keyboardShortcut(.rightArrow, modifiers: .command).accessibilityLabel("Next page")
+                } else {
+                    Button { step(-1) } label: { Image(systemName: "chevron.left") }.disabled(book.place.section <= 0).keyboardShortcut(.leftArrow, modifiers: .command).accessibilityLabel("Previous \(book.pageUnit)")
+                    Text("\(book.pageUnit.capitalized) \(book.place.section + 1) of \(book.count)").font(.caption.monospacedDigit())
+                    Button { step(1) } label: { Image(systemName: "chevron.right") }.disabled(book.place.section + 1 >= book.count).keyboardShortcut(.rightArrow, modifiers: .command).accessibilityLabel("Next \(book.pageUnit)")
+                }
             }.padding(.horizontal, 20).frame(height: 42)
         }
     }
-    func step(_ by: Int) { library.go(Place(section: book.place.section + by)) }
-    func adjust(_ by: Int) { if pdf { zoom += by } else { library.fontSize = min(32, max(14, library.fontSize + Double(by) * 2)) } }
+    func step(_ by: Int) {
+        if book.isComic {
+            let target = ComicReader.stepTarget(from: book.place.section, by: by, count: book.count, spread: comicSpread)
+            library.go(Place(section: target))
+        } else {
+            library.go(Place(section: book.place.section + by))
+        }
+    }
+    func adjust(_ by: Int) { if book.isPaged { zoom += by } else { library.fontSize = min(32, max(14, library.fontSize + Double(by) * 2)) } }
     func submit() { if !search.isEmpty { find = FindRequest(text: search) } }
 }

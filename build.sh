@@ -10,6 +10,6 @@ xcrun swiftc -O -swift-version 5 -module-name Sisyphus -module-cache-path "$work
     -ISources/ArchiveReader/include Sources/Sisyphus/*.swift "$work/extract.o" -larchive -o "$work/Sisyphus"
 cp "$work/Sisyphus" "$app/Contents/MacOS/"
 cp Info.plist "$app/Contents/"
-cp assets/AppIcon.icns assets/logo.png "$app/Contents/Resources/"
+cp assets/AppIcon.icns assets/logo.png assets/djvu.js assets/djvujs-LICENSE.md "$app/Contents/Resources/"
 codesign --force --sign - "$app"
 echo "Built $app"

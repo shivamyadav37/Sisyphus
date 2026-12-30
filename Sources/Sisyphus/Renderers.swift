@@ -86,7 +86,12 @@ private final class BookFiles: NSObject, WKURLSchemeHandler {
             guard file.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw URLError(.noPermissionsToReadFile) }
             let data = try Data(contentsOf: file, options: .mappedIfSafe)
             let ext = file.pathExtension.lowercased()
-            let mime = ["xhtml":"text/html", "html":"text/html", "css":"text/css", "svg":"image/svg+xml"][ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+            let mime = [
+                "xhtml": "text/html", "html": "text/html", "htm": "text/html",
+                "css": "text/css", "svg": "image/svg+xml",
+                "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+                "gif": "image/gif", "webp": "image/webp"
+            ][ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
             task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil))
             task.didReceive(data)
             task.didFinish()

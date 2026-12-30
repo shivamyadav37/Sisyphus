@@ -1,6 +1,6 @@
 # Sisyphus
 
-Sisyphus is an offline macOS reader for PDFs, DRM-free EPUBs, and text files. Markdown opens as source text. The library remembers your place and bookmarks when you quit.
+Sisyphus is an offline macOS reader for PDFs, DRM-free EPUB, MOBI, and AZW3 ebooks, bundled DjVu documents, HTML files, CBR/CBZ comics, and text files. Markdown opens as source text. The library remembers your place and bookmarks when you quit.
 
 ## Supported formats
 
@@ -8,10 +8,17 @@ Sisyphus is an offline macOS reader for PDFs, DRM-free EPUBs, and text files. Ma
 | --- | --- | --- |
 | PDF | `.pdf` | Unlocked PDFs, with continuous page scrolling, text search, zoom, and themes (including scanned pages). |
 | EPUB | `.epub` | DRM-free EPUB 2 and EPUB 3, with table of contents, chapter navigation, internal links, local images, and covers. |
+| MOBI / AZW | `.mobi`, `.azw` | DRM-free PalmDOC and MOBI ebooks (uncompressed, PalmDOC LZ77, and HUFF/CDIC), with metadata, embedded images, covers, and section navigation. |
+| AZW3 / KF8 | `.azw3`, `.kf8` | DRM-free KF8 and dual MOBI+KF8 ebooks, with FDST stylesheet flows, embedded images, covers, and section navigation. |
+| DjVu | `.djvu`, `.djv` | Single-page and bundled multi-page DjVu documents rendered offline via bundled DjVu.js, with zoom, themes, and embedded text search. |
+| HTML | `.html`, `.htm`, `.xhtml` | Standalone HTML documents opened offline with scripts disabled, metadata extraction, themes, text sizing, and search. |
+| Comics | `.cbr`, `.cbz` | Unencrypted RAR4/RAR5 and ZIP comic archives with natural page ordering, `ComicInfo.xml` metadata, cover thumbnails, single/two-page spreads, LTR/manga RTL direction, and fit-window/fit-width zoom modes. |
 | Plain text | `.txt` | UTF-8, or UTF-16 with a byte-order mark; displayed as formatted text. |
 | Markdown | `.md`, `.markdown` | Opens as source text, with the same themes and text sizing. |
 
-Not supported: DRM-protected EPUBs, password-protected PDFs, and other ebook or document formats such as a
+Not supported: DRM-protected ebooks (EPUB/MOBI/AZW3), password-protected PDFs, encrypted comic archives, and indirect multi-file DjVu documents.
+
+DjVu decoding is powered offline by [DjVu.js](assets/djvujs-LICENSE.md) (GPL v2 or later).
 
 ## Build and run
 
