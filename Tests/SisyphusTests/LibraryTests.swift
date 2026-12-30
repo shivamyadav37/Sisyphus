@@ -61,6 +61,98 @@ final class LibraryTests {
         let html = try String(contentsOf: library.folder(book.id).appendingPathComponent("text.html"))
         #expect(html.contains("&lt;markup&gt;"))
     }
+    @Test @MainActor func corruptIndexIsBackedUpAndSavingStillWorks() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = dir.appendingPathComponent("library.json")
+        try Data("not json".utf8).write(to: index)
+        let library = Library(root: dir)
+        #expect(library.error != nil)
+        #expect(library.books.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("library.json.corrupt").path))
+        library.books = [Book(id: UUID(), title: "Recovered", author: "", format: "PDF", chapters: [], count: 1)]
+        library.save()
+        #expect(Library(root: dir).books.map(\.title) == ["Recovered"])
+    }
+    @Test @MainActor func stalePlaceIsClampedOnLoadAndBookmark() throws {
+        let book = Book(id: UUID(), title: "Old", author: "", format: "PDF", chapters: [], count: 3,
+                        place: Place(section: 99, offset: 2, character: -5),
+                        marks: [Mark(name: "Stale", place: Place(section: 99, offset: 0, character: 0))])
+        let dir = root.appendingPathComponent("stale", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode([book]).write(to: dir.appendingPathComponent("library.json"))
+        let library = Library(root: dir)
+        let loaded = try #require(library.books.first)
+        #expect(loaded.place == Place(section: 2, offset: 1, character: 0))
+        #expect(loaded.marks.first?.place.section == 2)
+        library.books = [loaded]
+        library.selected = loaded.id
+        library.books[0].place = Place(section: 50)
+        library.bookmark()
+        #expect(library.books[0].marks.last?.place.section == 2)
+        library.removeBookmark(try #require(library.books[0].marks.first?.id))
+        #expect(library.books[0].marks.count == 1)
+    }
+    @Test @MainActor func removingBookDeletesStoredFiles() async throws {
+        try write("remove-me.txt", "hello")
+        let library = Library(root: root.appendingPathComponent("remove", isDirectory: true))
+        library.ingest([root.appendingPathComponent("remove-me.txt")])
+        while library.importing { try await Task.sleep(nanoseconds: 10_000_000) }
+        let book = try #require(library.current)
+        #expect(FileManager.default.fileExists(atPath: library.folder(book.id).path))
+        library.remove(book.id)
+        #expect(library.books.isEmpty)
+        #expect(library.selected == nil)
+        #expect(!FileManager.default.fileExists(atPath: library.folder(book.id).path))
+    }
+    @Test func epub3PrefersTOCNavOverLandmarks() throws {
+        let folder = "toc3", source = root.appendingPathComponent(folder, isDirectory: true)
+        try write("\(folder)/META-INF/container.xml", "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>")
+        try write("\(folder)/OPS/book.opf", "<package><metadata><title>Nav Book</title></metadata><manifest><item id='a' href='chapter.xhtml'/><item id='n' properties='nav' href='nav.xhtml'/></manifest><spine><itemref idref='a'/></spine></package>")
+        try write("\(folder)/OPS/chapter.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Body</p></body></html>")
+        try write("\(folder)/OPS/nav.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'><body><nav epub:type='landmarks'><ol><li><a href='chapter.xhtml'>Landmark</a></li></ol></nav><nav epub:type='toc'><ol><li><a href='chapter.xhtml'>Real Chapter</a></li></ol></nav></body></html>")
+        let archive = root.appendingPathComponent("\(folder).epub"), zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = source
+        zip.arguments = ["-qr", archive.path, "."]
+        try zip.run(); zip.waitUntilExit()
+        #expect(zip.terminationStatus == 0)
+        let book = try Library.read(archive, into: root)
+        #expect(book.chapters.first?.title == "Real Chapter")
+    }
+    func makeCoverEpub(_ folder: String, metadata: String, coverItem: String) throws -> Book {
+        let source = root.appendingPathComponent(folder, isDirectory: true)
+        try write("\(folder)/META-INF/container.xml", "<container><rootfiles><rootfile full-path='OPS/book.opf'/></rootfiles></container>")
+        try write("\(folder)/OPS/book.opf", "<package><metadata><title>Cover Book</title>\(metadata)</metadata><manifest><item id='a' href='chapter.xhtml'/>\(coverItem)</manifest><spine><itemref idref='a'/></spine></package>")
+        try write("\(folder)/OPS/chapter.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Body</p></body></html>")
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+        let cover = source.appendingPathComponent("OPS/images/cover.png")
+        try FileManager.default.createDirectory(at: cover.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try png.write(to: cover)
+        let archive = root.appendingPathComponent("\(folder).epub"), zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = source
+        zip.arguments = ["-qr", archive.path, "."]
+        try zip.run(); zip.waitUntilExit()
+        #expect(zip.terminationStatus == 0)
+        return try Library.read(archive, into: root)
+    }
+    @Test func epub3CoverImageIsDetected() throws {
+        let book = try makeCoverEpub("cover3", metadata: "", coverItem: "<item id='c' properties='cover-image' media-type='image/png' href='images/cover.png'/>")
+        #expect(book.cover == "OPS/images/cover.png")
+    }
+    @Test func epub2MetaCoverIsDetected() throws {
+        let book = try makeCoverEpub("cover2", metadata: "<meta name='cover' content='c'/>", coverItem: "<item id='c' media-type='image/png' href='images/cover.png'/>")
+        #expect(book.cover == "OPS/images/cover.png")
+    }
+    @Test @MainActor func existingEpubGetsItsCoverBackfilled() throws {
+        var legacy = try makeCoverEpub("backfill", metadata: "", coverItem: "<item id='c' properties='cover-image' media-type='image/png' href='images/cover.png'/>")
+        legacy.cover = nil
+        try JSONEncoder().encode([legacy]).write(to: root.appendingPathComponent("library.json"))
+        let library = Library(root: root)
+        #expect(library.books.first?.cover == "OPS/images/cover.png")
+    }
     @Test func testBadImportLeavesNoBookDirectory() throws {
         try write("broken.epub", "broken")
         #expect(throws: (any Error).self) { try Library.read(root.appendingPathComponent("broken.epub"), into: root) }

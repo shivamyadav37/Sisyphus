@@ -86,7 +86,7 @@ private final class BookFiles: NSObject, WKURLSchemeHandler {
             guard file.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw URLError(.noPermissionsToReadFile) }
             let data = try Data(contentsOf: file, options: .mappedIfSafe)
             let ext = file.pathExtension.lowercased()
-            let mime = ["xhtml":"application/xhtml+xml", "html":"text/html", "css":"text/css", "svg":"image/svg+xml"][ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+            let mime = ["xhtml":"text/html", "html":"text/html", "css":"text/css", "svg":"image/svg+xml"][ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
             task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil))
             task.didReceive(data)
             task.didFinish()
@@ -125,7 +125,7 @@ struct FlowReader: NSViewRepresentable {
         i+=n.length;
       }return i;
     }
-    function restore(i){if(i<=0){scrollTo(0,0);return} let w=texts(),n;while(n=w.nextNode()){if(i<n.length){let r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);scrollBy(0,r.getBoundingClientRect().top);break}i-=n.length}}
+    function restore(i,f){if(i<=0){let max=Math.max(0,document.documentElement.scrollHeight-innerHeight);scrollTo(0,f>0&&max>0?Math.max(0,Math.min(1,f))*max:0);return} let w=texts(),n;while(n=w.nextNode()){if(i<n.length){let r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);scrollBy(0,r.getBoundingClientRect().top);break}i-=n.length}}
     function resize(s){document.documentElement.style.fontSize=s+'px';document.body.style.setProperty('font-size',s+'px','important')}
     function report(){window.webkit.messageHandlers.position.postMessage({path:decodeURIComponent(location.pathname.slice(1)),character:locate(),offset:scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight)})}
     let ticking=false;addEventListener('scroll',()=>{if(!ticking){ticking=true;requestAnimationFrame(()=>{report();ticking=false})}});
@@ -149,9 +149,11 @@ struct FlowReader: NSViewRepresentable {
         var world = WKContentWorld.world(name: "SisyphusReader")
         init(_ parent: FlowReader) { p = parent; token = p.jump; size = p.size; pending = p.book.place; findID = p.find.id }
         func load(_ v: WKWebView, _ place: Place) {
+            let place = p.book.clamped(place)
             pending = place
             section = place.section
             ready = false
+            guard p.book.chapters.indices.contains(section) else { return }
             var url = URLComponents()
             url.scheme = "book"; url.host = "local"; url.path = "/" + p.book.chapters[section].path
             if let address = url.url { v.load(URLRequest(url: address)) }
@@ -160,7 +162,7 @@ struct FlowReader: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard p.book.chapters.indices.contains(section), webView.url?.path == "/" + p.book.chapters[section].path else { return }
             ready = true
-            run(webView, "resize(\(size));restore(\(pending.character))")
+            run(webView, "resize(\(size));restore(\(pending.character),\(pending.offset))")
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url, url.scheme == "book", url.host == "local", action.targetFrame?.isMainFrame == true else { decisionHandler(.cancel); return }
@@ -171,7 +173,7 @@ struct FlowReader: NSViewRepresentable {
             decisionHandler(p.book.chapters.contains { "/" + $0.path == url.path } ? .allow : .cancel)
         }
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard ready, message.frameInfo.isMainFrame, let data = message.body as? [String:Any], let path = data["path"] as? String, p.book.chapters[section].path == path, let character = data["character"] as? Int, let offset = data["offset"] as? Double else { return }
+            guard ready, message.frameInfo.isMainFrame, p.book.chapters.indices.contains(section), let data = message.body as? [String:Any], let path = data["path"] as? String, p.book.chapters[section].path == path, let character = data["character"] as? Int, let offset = data["offset"] as? Double else { return }
             p.library.record(Place(section: section, offset: offset, character: character), book: p.book.id)
         }
     }
@@ -215,7 +217,7 @@ struct FlowReader: NSViewRepresentable {
         if c.section != book.place.section { c.load(v, book.place) }
         if c.token != jump {
             c.token = jump; c.pending = book.place
-            if c.ready { c.run(v, "restore(\(book.place.character))") }
+            if c.ready { c.run(v, "restore(\(book.place.character),\(book.place.offset))") }
         }
         if c.size != size {
             c.size = size

@@ -59,18 +59,39 @@ struct RootView: View {
                                     ForEach(shelf) { book in
                                         Button { library.open(book) } label: {
                                             VStack(alignment: .leading, spacing: 7) {
-                                                VStack(alignment: .leading) {
-                                                    Text(book.format).font(.caption.monospaced()).tracking(2)
-                                                    Divider().overlay(.white.opacity(0.5))
-                                                    Text(book.title).font(.system(size: 22, design: .serif)).lineLimit(5)
-                                                    Spacer()
-                                                    Text(book.author).font(.caption).lineLimit(2)
-                                                }.foregroundStyle(.white).padding(16).frame(maxWidth: .infinity, alignment: .leading).frame(height: 200)
-                                                    .background(book.format == "PDF" ? Color(red: 0.45, green: 0.28, blue: 0.23) : Color(red: 0.17, green: 0.29, blue: 0.23), in: RoundedRectangle(cornerRadius: 4))
+                                                if let image = cover(for: book) {
+                                                    Image(nsImage: image)
+                                                        .resizable()
+                                                        .aspectRatio(contentMode: .fill)
+                                                        .frame(maxWidth: .infinity)
+                                                        .frame(height: 200)
+                                                        .clipped()
+                                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                                        .overlay(alignment: .topLeading) {
+                                                            Text(book.format).font(.caption2.monospaced()).tracking(1.5)
+                                                                .foregroundStyle(.white)
+                                                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4))
+                                                                .padding(8)
+                                                        }
+                                                        .accessibilityHidden(true)
+                                                } else {
+                                                    VStack(alignment: .leading) {
+                                                        Text(book.format).font(.caption.monospaced()).tracking(2)
+                                                        Divider().overlay(.white.opacity(0.5))
+                                                        Text(book.title).font(.system(size: 22, design: .serif)).lineLimit(5)
+                                                        Spacer()
+                                                        Text(book.author).font(.caption).lineLimit(2)
+                                                    }.foregroundStyle(.white).padding(16).frame(maxWidth: .infinity, alignment: .leading).frame(height: 200)
+                                                        .background(book.format == "PDF" ? Color(red: 0.45, green: 0.28, blue: 0.23) : Color(red: 0.17, green: 0.29, blue: 0.23), in: RoundedRectangle(cornerRadius: 4))
+                                                }
                                                 Text(book.title).font(.headline).lineLimit(1)
                                                 Text("\(book.place.section + 1) of \(book.count) \(book.format == "PDF" ? "pages" : "sections")").font(.caption).foregroundStyle(.secondary)
                                             }
                                         }.buttonStyle(.plain).accessibilityLabel("Open \(book.title)")
+                                        .contextMenu {
+                                            Button("Remove from Library", role: .destructive) { library.remove(book.id) }
+                                        }
                                     }
                                 }.padding(2)
                             }
@@ -93,6 +114,25 @@ struct RootView: View {
     }
     private func matches(_ b: Book, _ filter: String) -> Bool {
         filter == "All books" || filter == b.format || (filter == "Text" && ["TXT","MD"].contains(b.format))
+    }
+    private func cover(for book: Book) -> NSImage? {
+        guard let path = book.cover else { return nil }
+        return CoverCache.image(library.folder(book.id).appendingPathComponent(path))
+    }
+}
+
+private enum CoverCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
+    static func image(_ url: URL) -> NSImage? {
+        let key = url.path as NSString
+        if let image = cache.object(forKey: key) { return image }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
     }
 }
 
@@ -119,7 +159,12 @@ private struct Reader: View {
                 Button { library.bookmark() } label: { Image(systemName: "bookmark") }.keyboardShortcut("d").help("Bookmark position").accessibilityLabel("Bookmark position")
                 Menu {
                     if book.marks.isEmpty { Text("No bookmarks") }
-                    ForEach(book.marks) { mark in Button(mark.name) { library.go(mark.place) } }
+                    ForEach(book.marks) { mark in
+                        Menu(mark.name) {
+                            Button("Go to Bookmark") { library.go(mark.place) }
+                            Button("Delete Bookmark", role: .destructive) { library.removeBookmark(mark.id) }
+                        }
+                    }
                 } label: { Image(systemName: "list.bullet") }.fixedSize().accessibilityLabel("Saved bookmarks")
                 Button { adjust(-1) } label: { Image(systemName: "minus.magnifyingglass") }.keyboardShortcut("-").accessibilityLabel("Decrease size")
                 Button { adjust(1) } label: { Image(systemName: "plus.magnifyingglass") }.keyboardShortcut("=").accessibilityLabel("Increase size")
