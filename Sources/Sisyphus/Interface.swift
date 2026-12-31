@@ -10,10 +10,12 @@ private let appLogo: NSImage? = {
 
 struct RootView: View {
     @ObservedObject var library: Library
+    let catalog: OnlineCatalog
     @AppStorage("readingTheme") private var theme = ReadingTheme.parchment
     @ViewState private var filter = "All books"
     @ViewState private var query = ""
     @ViewState private var hovering = false
+    @ViewState private var section: LibrarySection = .library
     var body: some View {
         Group {
             if let book = library.current {
@@ -29,16 +31,24 @@ struct RootView: View {
                             }
                             Text("Sisyphus").font(.system(size: 23, weight: .medium, design: .serif))
                         }.foregroundStyle(theme.accent)
-                            .padding(.bottom, 35)
-                        Text("LIBRARY").font(.caption2.weight(.semibold)).tracking(1.6).foregroundStyle(.secondary).padding(.bottom, 6)
-                        ForEach(["All books","PDF","Ebooks","Comics","DJVU","HTML","Text"], id: \.self) { item in
-                            Button { filter = item } label: {
-                                HStack {
-                                    Image(systemName: iconName(for: item)).frame(width: 20)
-                                    Text(item); Spacer()
-                                    Text("\(library.books.filter { matches($0,item) }.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                }.padding(.horizontal, 9).padding(.vertical, 7).background(filter == item ? theme.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                            }.buttonStyle(.plain)
+                            .padding(.bottom, 22)
+                        Picker("Section", selection: $section) {
+                            Text("Library").tag(LibrarySection.library)
+                            Text("Discover").tag(LibrarySection.discover)
+                        }.pickerStyle(.segmented).labelsHidden().padding(.bottom, 18)
+                        if section == .library {
+                            Text("LIBRARY").font(.caption2.weight(.semibold)).tracking(1.6).foregroundStyle(.secondary).padding(.bottom, 6)
+                            ForEach(["All books","PDF","Ebooks","Comics","DJVU","HTML","Text"], id: \.self) { item in
+                                Button { filter = item } label: {
+                                    HStack {
+                                        Image(systemName: iconName(for: item)).frame(width: 20)
+                                        Text(item); Spacer()
+                                        Text("\(library.books.filter { matches($0,item) }.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    }.padding(.horizontal, 9).padding(.vertical, 7).background(filter == item ? theme.accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                                }.buttonStyle(.plain)
+                            }
+                        } else {
+                            DiscoverSidebarInfo(catalog: catalog, theme: theme)
                         }
                         Spacer()
                         ThemeButton(theme: $theme).buttonStyle(.plain).padding(.bottom, 10)
@@ -47,6 +57,7 @@ struct RootView: View {
                     }.padding(20).frame(width: 203).background(theme.rail)
                     Divider()
                     VStack(alignment: .leading, spacing: 20) {
+                        if section == .library {
                         HStack {
                             Text(filter == "All books" ? "My library" : filter).font(.system(size: 38, design: .serif))
                             Spacer()
@@ -108,6 +119,9 @@ struct RootView: View {
                                     }
                                 }.padding(2)
                             }
+                        }
+                        } else {
+                            DiscoverView(catalog: catalog, library: library, theme: theme)
                         }
                     }.padding(30)
                 }

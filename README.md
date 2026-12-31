@@ -51,6 +51,20 @@ Use the theme menu in the reader toolbar or library sidebar to choose Parchment,
 
 Imported content, bookmarks, and reading positions are stored locally in `~/Library/Application Support/Sisyphus/`.
 
+## Discover
+
+Switch to **Discover** in the sidebar to search and download free, open-licensed books directly into your library. All sources are public domain, Creative Commons, or open access (no DRM, borrowing-only collections, or pirated sources):
+
+| Source | License | Formats |
+| --- | --- | --- |
+| Project Gutenberg | Public domain | EPUB |
+| Open Library | Public scans via Internet Archive | EPUB, PDF, DjVu |
+| Internet Archive | Public domain & Creative Commons (excludes lending-only items) | EPUB, PDF, DjVu |
+| Unglue.it | Creative Commons & public domain | EPUB, PDF |
+| arXiv | Open access | PDF |
+
+Select **All sources** to search across all five catalogs in parallel, or pick a single source in the sidebar for focused browsing and pagination.
+
 ## Acknowledgements
 
 Sisyphus was developed with the help of AI coding assistants, used for code review, bug fixing, tests, and feature implementation.

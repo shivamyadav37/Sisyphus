@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
     let library = Library()
+    let catalog = OnlineCatalog()
     var window: NSWindow?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -34,7 +35,7 @@ import SwiftUI
         NSApp.windowsMenu = windowMenu
         let window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1030,height: 700), styleMask: [.titled,.closable,.resizable,.miniaturizable], backing: .buffered, defer: false)
         window.title = "Sisyphus"
-        window.contentView = NSHostingView(rootView: RootView(library: library))
+        window.contentView = NSHostingView(rootView: RootView(library: library, catalog: catalog))
         window.center()
         window.setFrameAutosaveName("SisyphusReaderWindow")
         self.window = window

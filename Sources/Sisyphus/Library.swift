@@ -89,6 +89,18 @@ enum Epub {
         let byID = Dictionary(items.map { (attr($0, "id"), $0) }, uniquingKeysWith: { a, _ in a })
         return cover(items: items, byID: byID, package: package, opf: opf, root: root)
     }
+    static func isCoverPage(item: XMLNode, file: URL) -> Bool {
+        let id = attr(item, "id").lowercased()
+        let href = attr(item, "href").lowercased()
+        if id == "cover" || id.contains("coverpage") || href.contains("wrap0000") || file.deletingPathExtension().lastPathComponent.lowercased() == "cover" {
+            return true
+        }
+        guard let doc = try? xml(file) else { return false }
+        let title = nodes(doc, "//*[local-name()='head']/*[local-name()='title']").first?.stringValue?
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'“”")))
+            .lowercased()
+        return title == "cover"
+    }
     static func parse(root: URL, id: UUID, fallback: String) throws -> Book {
         let container = try xml(root.appendingPathComponent("META-INF/container.xml"))
         guard let node = nodes(container, "//*[local-name()='rootfile']").first else { throw ReaderError("Missing EPUB package.") }
@@ -123,7 +135,8 @@ enum Epub {
             let file = try resolve(attr(item, "href"), from: opf, root: root)
             guard FileManager.default.fileExists(atPath: file.path) else { throw ReaderError("An EPUB chapter is missing.") }
             let path = String(file.path.dropFirst(root.standardizedFileURL.path.count + 1))
-            chapters.append(Chapter(title: labels[file.path] ?? "Section \(chapters.count + 1)", path: path))
+            let fallbackTitle = (chapters.isEmpty && isCoverPage(item: item, file: file)) ? "Cover" : "Section \(chapters.count + 1)"
+            chapters.append(Chapter(title: labels[file.path] ?? fallbackTitle, path: path))
         }
         guard !chapters.isEmpty else { throw ReaderError("This EPUB has no readable chapters.") }
         let cover = cover(items: items, byID: byID, package: package, opf: opf, root: root)
@@ -380,9 +393,19 @@ private struct LibraryIndex: Codable {
                 }
                 if let selected, !books.contains(where: { $0.id == selected }) { self.selected = nil }
                 var backfilled = false
-                for i in books.indices where books[i].format == "EPUB" && books[i].cover == nil {
+                for i in books.indices where books[i].format == "EPUB" {
                     let dir = self.root.appendingPathComponent(books[i].id.uuidString, isDirectory: true)
-                    if let cover = Epub.cover(inRoot: dir) { books[i].cover = cover; backfilled = true }
+                    if books[i].cover == nil, let cover = Epub.cover(inRoot: dir) {
+                        books[i].cover = cover
+                        backfilled = true
+                    }
+                    if let first = books[i].chapters.first, first.title == "Section 1" {
+                        let lower = first.path.lowercased()
+                        if lower.contains("wrap0000") || URL(fileURLWithPath: first.path).deletingPathExtension().lastPathComponent.lowercased() == "cover" {
+                            books[i].chapters[0].title = "Cover"
+                            backfilled = true
+                        }
+                    }
                 }
                 if backfilled { save() }
             }

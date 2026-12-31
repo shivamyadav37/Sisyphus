@@ -268,6 +268,15 @@ final class FormatTests {
         #expect(Set(names).count == names.count)
     }
 
+    @Test func expandsSelfClosingXHTMLAnchorAndDivTags() {
+        let input = #"<h2><a id="chap01"/>CHAPTER I.</h2><div/><a href="https://example.com/">Link</a><area alt="x"/>"#
+        let output = FlowReader.expandSelfClosingContainers(in: input)
+        #expect(output == #"<h2><a id="chap01"></a>CHAPTER I.</h2><div></div><a href="https://example.com/">Link</a><area alt="x"/>"#)
+        for theme in ReadingTheme.allCases {
+            #expect(FlowReader.themeCSS(theme).contains("body a:hover"))
+        }
+    }
+
     @Test func emptyComicArchiveFailsCleanly() throws {
         let archive = root.appendingPathComponent("empty.cbz")
         try makeZip(at: archive, contents: [("notes.txt", Data("no images".utf8))])

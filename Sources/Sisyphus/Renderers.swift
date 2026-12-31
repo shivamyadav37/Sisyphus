@@ -84,15 +84,19 @@ private final class BookFiles: NSObject, WKURLSchemeHandler {
             guard let url = task.request.url, url.host == "local" else { throw URLError(.badURL) }
             let file = root.appendingPathComponent(url.path).standardizedFileURL
             guard file.path.hasPrefix(root.standardizedFileURL.path + "/") else { throw URLError(.noPermissionsToReadFile) }
-            let data = try Data(contentsOf: file, options: .mappedIfSafe)
+            var data = try Data(contentsOf: file, options: .mappedIfSafe)
             let ext = file.pathExtension.lowercased()
+            if ext == "xhtml", let html = String(data: data, encoding: .utf8) {
+                data = Data(FlowReader.expandSelfClosingContainers(in: html).utf8)
+            }
             let mime = [
                 "xhtml": "text/html", "html": "text/html", "htm": "text/html",
                 "css": "text/css", "svg": "image/svg+xml",
                 "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
                 "gif": "image/gif", "webp": "image/webp"
             ][ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
-            task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil))
+            let encoding = (mime.hasPrefix("text/") || mime == "image/svg+xml") ? "utf-8" : nil
+            task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: encoding))
             task.didReceive(data)
             task.didFinish()
         } catch { task.didFailWithError(error) }
@@ -108,15 +112,68 @@ struct FlowReader: NSViewRepresentable {
     let size: Double
     let find: FindRequest
     let feedback: (String) -> Void
-    static func script(_ theme: ReadingTheme) -> String {
+    private static let emptyContainerTag = try? NSRegularExpression(
+        pattern: #"<(a|div)\b((?:"[^"]*"|'[^']*'|[^'">])*?)/\s*>"#,
+        options: [.caseInsensitive]
+    )
+    /// HTML5 ignores trailing slashes on non-void tags like `<a id="chap01"/>`, leaving
+    /// the anchor open across following text when `.xhtml` is served as `text/html`.
+    static func expandSelfClosingContainers(in html: String) -> String {
+        guard let regex = emptyContainerTag else { return html }
+        return regex.stringByReplacingMatches(
+            in: html,
+            range: NSRange(location: 0, length: (html as NSString).length),
+            withTemplate: "<$1$2></$1>"
+        )
+    }
+    static func themeCSS(_ theme: ReadingTheme) -> String {
         let page = hex(theme.paper), ink = hex(theme.ink), link = hex(theme.accent)
         let scheme = theme.scheme == .dark ? "dark" : "light"
+        return "html{--page:\(page);--ink:\(ink);--link:\(link);color-scheme:\(scheme)}"
+            + "html,body{background:var(--page)!important;color:var(--ink)!important}"
+            + "body :where(p,div,section,article,header,footer,main,nav,aside,span,li,ul,ol,dl,dt,dd,blockquote,h1,h2,h3,h4,h5,h6,pre,code,table,thead,tbody,tr,th,td,caption,figcaption,em,strong,i,b,small,cite,q,sub,sup,label,summary,mark){background-color:transparent!important;color:inherit!important}"
+            + "body a,body a:hover,body a:active,body a:focus{color:inherit!important}"
+            + "body a:any-link,body a:any-link:hover,body a:any-link:active,body a:any-link:focus{color:var(--link)!important;text-decoration-thickness:1px;text-underline-offset:2px}"
+            + "body a:any-link:hover{opacity:0.78}"
+            + "body{box-sizing:border-box!important;max-width:38rem!important;margin:0 auto!important;padding:2.2rem 2rem 18vh!important;line-height:1.65!important;font-family:Georgia,serif;text-align:left!important;overflow-wrap:break-word;hyphens:auto;-webkit-hyphens:auto}"
+            + "div.chapter{margin-top:0.75rem!important}"
+            + "h1{font-size:1.75em!important;line-height:1.25!important;margin-top:0.5em!important;margin-bottom:0.6em!important;letter-spacing:0.04em!important;word-spacing:normal!important}"
+            + "h2{font-size:1.38em!important;line-height:1.3!important;margin-top:0.9em!important;margin-bottom:0.7em!important;padding-top:0!important}"
+            + "h3{font-size:1.18em!important;line-height:1.35!important;margin-top:1.1em!important;margin-bottom:0.5em!important}"
+            + "h4,h5{font-size:1.05em!important;line-height:1.4!important;margin-top:0.8em!important;margin-bottom:0.4em!important}"
+            + "p{margin-top:0!important;margin-bottom:0.68em!important;text-indent:0!important}"
+            + "p.poem{text-indent:0!important;margin-left:1.6em!important;margin-bottom:0.9em!important}"
+            + "hr{border:none!important;border-top:1px solid currentColor!important;opacity:0.25;margin:1.8em auto!important}"
+            + "table{border-collapse:collapse;margin:1em auto;max-width:100%}td,th{padding:0.2em 0.6em;vertical-align:top}"
+            + "img,svg,video{max-width:100%!important;height:auto!important}"
+            + "pre{font-size:0.86em!important;line-height:1.45!important;white-space:pre!important;overflow-x:auto!important;margin:1em 0!important}"
+            + "#pg-header #pg-header-authlist,#pg-footer li{font-family:inherit!important;font-size:inherit!important;line-height:inherit!important;color:inherit!important}"
+            + "#pg-header #pg-machine-header p{text-indent:0!important;margin-left:0!important;font-size:0.92em!important}"
+            + "#pg-header div,#pg-footer div{margin-left:0!important;margin-right:0!important}"
+            + "body.x-ebookmaker-coverpage{max-width:none!important;padding:1.5rem 2rem!important;min-height:100vh!important;display:flex!important;align-items:center!important;justify-content:center!important}"
+            + ".x-ebookmaker-cover{width:auto!important;height:auto!important;max-width:100%!important;max-height:calc(100vh - 3rem)!important}"
+            + ".x-ebookmaker-cover svg,.x-ebookmaker-cover img{display:block!important;width:auto!important;height:auto!important;max-width:100%!important;max-height:calc(100vh - 3rem)!important;margin:0 auto!important}"
+    }
+    static func themeScript(_ theme: ReadingTheme) -> String {
+        let page = hex(theme.paper), ink = hex(theme.ink), link = hex(theme.accent)
+        let scheme = theme.scheme == .dark ? "dark" : "light"
+        let css = themeCSS(theme).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
         return """
-    const style=document.createElementNS('http://www.w3.org/1999/xhtml','style');
-    function setTheme(page,ink,link){document.documentElement.style.setProperty('--page',page);document.documentElement.style.setProperty('--ink',ink);document.documentElement.style.setProperty('--link',link);document.documentElement.style.setProperty('color-scheme','\(scheme)')}
-    style.textContent='html{--page:\(page);--ink:\(ink);--link:\(link);color-scheme:\(scheme)}html,body{background:var(--page)!important;color:var(--ink)!important}body :where(p,div,section,article,span,li,blockquote,h1,h2,h3,h4,h5,h6,pre,code,table,th,td){background-color:transparent!important;color:inherit!important}body a:any-link{color:var(--link)!important}body{box-sizing:border-box!important;max-width:43rem!important;margin:0 auto!important;padding:3rem 2.3rem 45vh!important;line-height:1.65!important;font-family:Georgia,serif}img,svg,video{max-width:100%!important;height:auto}pre{white-space:pre-wrap}';
-    document.documentElement.appendChild(style);
+    function applySisyphusStyle(){
+      let style=document.getElementById('sisyphus-style');
+      if(!style){style=document.createElementNS('http://www.w3.org/1999/xhtml','style');style.id='sisyphus-style';}
+      style.textContent='\(css)';
+      if(document.documentElement){document.documentElement.appendChild(style);}
+    }
+    function setTheme(page,ink,link){if(!document.documentElement)return;document.documentElement.style.setProperty('--page',page);document.documentElement.style.setProperty('--ink',ink);document.documentElement.style.setProperty('--link',link);document.documentElement.style.setProperty('color-scheme','\(scheme)')}
+    applySisyphusStyle();
     setTheme('\(page)','\(ink)','\(link)');
+    """
+    }
+    static func script(_ theme: ReadingTheme) -> String {
+        return """
+    \(themeScript(theme))
+    document.addEventListener('DOMContentLoaded',applySisyphusStyle);
     function texts(){return document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest('script,style')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT})}
     function locate(){
       let w=texts(),n,i=0;
@@ -199,6 +256,7 @@ struct FlowReader: NSViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(BookFiles(root: library.folder(book.id)), forURLScheme: "book")
+        config.userContentController.addUserScript(WKUserScript(source: Self.themeScript(theme), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: c.world))
         config.userContentController.addUserScript(WKUserScript(source: Self.script(theme), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: c.world))
         config.userContentController.add(c, contentWorld: c.world, name: "position")
         let v = WKWebView(frame: .zero, configuration: config)

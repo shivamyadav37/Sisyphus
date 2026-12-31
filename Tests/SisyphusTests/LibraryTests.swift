@@ -153,6 +153,26 @@ final class LibraryTests {
         let library = Library(root: root)
         #expect(library.books.first?.cover == "OPS/images/cover.png")
     }
+    @Test @MainActor func coverPageGetsLabeledCoverOnImportAndBackfill() throws {
+        let folder = "coverlabel", source = root.appendingPathComponent(folder, isDirectory: true)
+        try write("\(folder)/META-INF/container.xml", "<container><rootfiles><rootfile full-path='OEBPS/content.opf'/></rootfiles></container>")
+        try write("\(folder)/OEBPS/content.opf", "<package><metadata><title>Alice</title></metadata><manifest><item id='coverpage' href='wrap0000.xhtml'/><item id='c1' href='ch1.xhtml'/></manifest><spine><itemref idref='coverpage'/><itemref idref='c1'/></spine></package>")
+        try write("\(folder)/OEBPS/wrap0000.xhtml", "<html><head><title>\"Cover\"</title></head><body class='x-ebookmaker-coverpage'></body></html>")
+        try write("\(folder)/OEBPS/ch1.xhtml", "<html><body><p>Hello</p></body></html>")
+        let archive = root.appendingPathComponent("\(folder).epub"), zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = source
+        zip.arguments = ["-qr", archive.path, "."]
+        try zip.run(); zip.waitUntilExit()
+        #expect(zip.terminationStatus == 0)
+        var book = try Library.read(archive, into: root)
+        #expect(book.chapters.first?.title == "Cover")
+
+        book.chapters[0].title = "Section 1"
+        try JSONEncoder().encode([book]).write(to: root.appendingPathComponent("library.json"))
+        let reloaded = Library(root: root)
+        #expect(reloaded.books.first?.chapters.first?.title == "Cover")
+    }
     @Test func testBadImportLeavesNoBookDirectory() throws {
         try write("broken.epub", "broken")
         #expect(throws: (any Error).self) { try Library.read(root.appendingPathComponent("broken.epub"), into: root) }
