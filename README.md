@@ -2,6 +2,37 @@
 
 Sisyphus is an offline macOS reader for PDFs, DRM-free EPUB, MOBI, and AZW3 ebooks, bundled DjVu documents, HTML files, CBR/CBZ comics, and text files. Markdown opens as source text. The library remembers your place and bookmarks when you quit.
 
+## Features
+
+- **One library for every format** — PDF, DRM-free EPUB 2/3, MOBI, AZW3/KF8, DjVu, HTML, CBR/CBZ comics, plain text, and Markdown source, all imported by ⌘O or drag-and-drop.
+- **Library that remembers** — cover thumbnails, format filters, title/author search, per-book progress ("3 of 15 sections", "132 of 550 pages"), bookmarks, and reopening a file returns you to your saved position.
+- **Real reading tools** — text search, bookmarking with ⌘D, zoom and text sizing, previous/next page or section navigation, and a table-of-contents picker for EPUB chapter jumps.
+- **Seven reading themes** — Parchment, Dark, Sepia, Solarized, Midnight, High Contrast, and a Custom theme built from macOS color pickers for page, sidebar, text, and accent colors. Themes also recolour PDFs, including scanned pages.
+- **Comic smarts** — natural page ordering, `ComicInfo.xml` metadata, single-page or two-page spreads, LTR/manga RTL direction, and fit-window or fit-width zoom.
+- **Discover built in** — parallel search across Project Gutenberg, Open Library, Internet Archive, Unglue.it, and arXiv, with cover art, license tags, and one-click download into the library.
+- **Fully offline and private** — everything you import lives in `~/Library/Application Support/Sisyphus/`; reading and rendering never phone home.
+- **Native and tiny** — a single Swift/AppKit + SwiftUI window with no Electron, no account, and no network requirement.
+
+## Screenshots
+
+**Library.** Cover grid, format filters, title/author search, and saved progress for every book.
+
+![Sisyphus library showing the EPUB and PDF cover cards, format filters, and search field](assets/screenshots/library.png)
+
+**Read.** Reflowable EPUB with a chapter picker and themed Georgia typography, or PDF with continuous scrolling, in-document search, zoom, and color filters.
+
+| EPUB · chapter navigation | PDF · continuous pages |
+| --- | --- |
+| ![Alice in Wonderland open in the EPUB reader with the chapter picker and section navigation](assets/screenshots/reader-epub.png) | ![Site Reliability Engineering open in the PDF reader with the parchment filter and page indicator](assets/screenshots/reader-pdf.png) |
+
+**Themes.** Parchment, Dark, Sepia, Solarized, Midnight, High Contrast, and a fully custom page/sidebar/text/accent palette — applied to EPUB, text, and PDFs alike.
+
+![Alice in Wonderland in the Midnight reading theme](assets/screenshots/reader-dark.png)
+
+**Discover.** Search Project Gutenberg, Open Library, Internet Archive, Unglue.it, and arXiv in parallel, browse covers and licenses, and download DRM-free books directly into your library.
+
+![Discover tab searching all five open book catalogs, with source filters, cover grid, license tags, and Get buttons](assets/screenshots/discover.png)
+
 ## Supported formats
 
 | Format | Extensions | Details |
