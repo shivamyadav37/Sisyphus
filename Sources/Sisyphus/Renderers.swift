@@ -6,6 +6,32 @@ import UniformTypeIdentifiers
 struct FindRequest: Equatable {
     var id = UUID()
     var text = ""
+    var forward = true
+}
+
+/// Reader typography for reflowable books. Persisted in UserDefaults, applied to the
+/// page through CSS custom properties so it can change without reloading the document.
+struct ReadingLayout: Equatable {
+    var font = "georgia"
+    var lineHeight = 1.65
+    var width = 38.0
+    var align = "left"
+
+    static let families: [(key: String, name: String)] = [
+        ("georgia", "Georgia"),
+        ("charter", "Charter"),
+        ("palatino", "Palatino"),
+        ("system", "System Sans")
+    ]
+
+    var cssFamily: String {
+        switch font {
+        case "charter": "Charter,'Iowan Old Style',Georgia,serif"
+        case "palatino": "'Palatino','Palatino Linotype',Georgia,serif"
+        case "system": "-apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif"
+        default: "Georgia,'Times New Roman',serif"
+        }
+    }
 }
 
 struct PDFReader: NSViewRepresentable {
@@ -16,12 +42,16 @@ struct PDFReader: NSViewRepresentable {
     let zoom: Int
     let find: FindRequest
     let feedback: (String) -> Void
+    let onZoom: (Int) -> Void
 
     @MainActor final class Coordinator: NSObject {
         let parent: PDFReader
         var jump: UUID
         var zoom: Int
         var find: UUID
+        var findText = ""
+        var findIndex = 0
+        var findTotal = 0
         var appliedTheme: ReadingTheme?
         var ready = false
         weak var view: PDFView?
@@ -65,14 +95,59 @@ struct PDFReader: NSViewRepresentable {
             c.appliedTheme = theme
         }
         if c.jump != jump { c.jump = jump; c.restore(book.place) }
-        if zoom != c.zoom { if zoom > c.zoom { v.zoomIn(nil) } else { v.zoomOut(nil) }; c.zoom = zoom }
+        if zoom != c.zoom {
+            let previous = c.zoom
+            c.zoom = zoom
+            if zoom == 0 {
+                v.autoScales = true
+            } else if zoom > previous {
+                for _ in 0..<(zoom - previous) { v.zoomIn(nil) }
+            } else {
+                for _ in 0..<(previous - zoom) { v.zoomOut(nil) }
+            }
+            let fit = v.scaleFactorForSizeToFit
+            let percent = fit > 0 ? Int((v.scaleFactor / fit * 100).rounded()) : 100
+            DispatchQueue.main.async { onZoom(percent) }
+        }
         if find.id != c.find {
             c.find = find.id
-            let next = v.document?.findString(find.text, fromSelection: v.currentSelection, withOptions: .caseInsensitive)
-                ?? v.document?.findString(find.text, fromSelection: nil, withOptions: .caseInsensitive)
-            if let next { v.setCurrentSelection(next, animate: false); v.scrollSelectionToVisible(nil) }
-            DispatchQueue.main.async { feedback(next == nil ? "No match" : "") }
+            guard let doc = v.document else { return }
+            let options: NSString.CompareOptions = find.forward ? [.caseInsensitive] : [.caseInsensitive, .backwards]
+            if find.text != c.findText {
+                c.findText = find.text
+                c.findTotal = Self.matchCount(of: find.text, in: doc)
+                c.findIndex = 0
+            }
+            var selection = doc.findString(find.text, fromSelection: v.currentSelection, withOptions: options)
+            var wrapped = false
+            if selection == nil {
+                selection = doc.findString(find.text, fromSelection: nil, withOptions: options)
+                wrapped = true
+            }
+            if let selection {
+                v.setCurrentSelection(selection, animate: false)
+                v.scrollSelectionToVisible(nil)
+                let total = max(1, c.findTotal)
+                c.findIndex = wrapped
+                    ? (find.forward ? 1 : total)
+                    : min(max(1, c.findIndex + (find.forward ? 1 : -1)), total)
+                let message = c.findTotal > 0 ? "\(c.findIndex) of \(c.findTotal)" : ""
+                DispatchQueue.main.async { feedback(message) }
+            } else {
+                DispatchQueue.main.async { feedback("No match") }
+            }
         }
+    }
+
+    static func matchCount(of text: String, in doc: PDFDocument) -> Int {
+        let needle = text.lowercased()
+        guard !needle.isEmpty else { return 0 }
+        var total = 0
+        for index in 0..<doc.pageCount {
+            guard let page = doc.page(at: index)?.string?.lowercased() else { continue }
+            total += page.components(separatedBy: needle).count - 1
+        }
+        return total
     }
 }
 
@@ -110,6 +185,7 @@ struct FlowReader: NSViewRepresentable {
     let library: Library
     let jump: UUID
     let size: Double
+    let layout: ReadingLayout
     let find: FindRequest
     let feedback: (String) -> Void
     private static let emptyContainerTag = try? NSRegularExpression(
@@ -129,13 +205,13 @@ struct FlowReader: NSViewRepresentable {
     static func themeCSS(_ theme: ReadingTheme) -> String {
         let page = hex(theme.paper), ink = hex(theme.ink), link = hex(theme.accent)
         let scheme = theme.scheme == .dark ? "dark" : "light"
-        return "html{--page:\(page);--ink:\(ink);--link:\(link);color-scheme:\(scheme)}"
+        return "html{--page:\(page);--ink:\(ink);--link:\(link);--width:38rem;--spacing:1.65;--font:Georgia,serif;--align:left;color-scheme:\(scheme)}"
             + "html,body{background:var(--page)!important;color:var(--ink)!important}"
             + "body :where(p,div,section,article,header,footer,main,nav,aside,span,li,ul,ol,dl,dt,dd,blockquote,h1,h2,h3,h4,h5,h6,pre,code,table,thead,tbody,tr,th,td,caption,figcaption,em,strong,i,b,small,cite,q,sub,sup,label,summary,mark){background-color:transparent!important;color:inherit!important}"
             + "body a,body a:hover,body a:active,body a:focus{color:inherit!important}"
             + "body a:any-link,body a:any-link:hover,body a:any-link:active,body a:any-link:focus{color:var(--link)!important;text-decoration-thickness:1px;text-underline-offset:2px}"
             + "body a:any-link:hover{opacity:0.78}"
-            + "body{box-sizing:border-box!important;max-width:38rem!important;margin:0 auto!important;padding:2.2rem 2rem 18vh!important;line-height:1.65!important;font-family:Georgia,serif;text-align:left!important;overflow-wrap:break-word;hyphens:auto;-webkit-hyphens:auto}"
+            + "body{box-sizing:border-box!important;max-width:var(--width)!important;margin:0 auto!important;padding:2.2rem 2rem 18vh!important;line-height:var(--spacing)!important;font-family:var(--font)!important;text-align:var(--align)!important;overflow-wrap:break-word;hyphens:auto;-webkit-hyphens:auto}"
             + "div.chapter{margin-top:0.75rem!important}"
             + "h1{font-size:1.75em!important;line-height:1.25!important;margin-top:0.5em!important;margin-bottom:0.6em!important;letter-spacing:0.04em!important;word-spacing:normal!important}"
             + "h2{font-size:1.38em!important;line-height:1.3!important;margin-top:0.9em!important;margin-bottom:0.7em!important;padding-top:0!important}"
@@ -190,6 +266,8 @@ struct FlowReader: NSViewRepresentable {
     function restore(i,f){if(i<=0){let max=Math.max(0,document.documentElement.scrollHeight-innerHeight);scrollTo(0,f>0&&max>0?Math.max(0,Math.min(1,f))*max:0);return} let w=texts(),n;while(n=w.nextNode()){if(i<n.length){let r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);scrollBy(0,r.getBoundingClientRect().top);break}i-=n.length}}
     function scrollToAnchor(a){if(!a)return;var el=document.getElementById(a)||document.getElementsByName(a)[0];if(!el&&window.CSS&&CSS.escape){try{el=document.querySelector('#'+CSS.escape(a))}catch(e){}}if(el){el.scrollIntoView()}}
     function resize(s){document.documentElement.style.fontSize=s+'px';document.body.style.setProperty('font-size',s+'px','important')}
+    function readingLayout(font,width,spacing,align){let s=document.documentElement.style;s.setProperty('--font',font);s.setProperty('--width',width+'rem');s.setProperty('--spacing',spacing);s.setProperty('--align',align)}
+    function matchCount(t){if(!t)return 0;let s=document.body.innerText.toLowerCase(),n=t.toLowerCase(),c=0,i=0;while((i=s.indexOf(n,i))!==-1){c++;i+=Math.max(1,n.length)}return c}
     function report(){window.webkit.messageHandlers.position.postMessage({path:decodeURIComponent(location.pathname.slice(1)),character:locate(),offset:scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight)})}
     let ticking=false;addEventListener('scroll',()=>{if(!ticking){ticking=true;requestAnimationFrame(()=>{report();ticking=false})}});
     """
@@ -206,12 +284,17 @@ struct FlowReader: NSViewRepresentable {
         var token: UUID
         var findID: UUID
         var size: Double
+        var layout: ReadingLayout
         var ready = false
         var configured = false
         var pending: Place
         var pendingAnchor: String?
         var world = WKContentWorld.world(name: "SisyphusReader")
-        init(_ parent: FlowReader) { p = parent; token = p.jump; size = p.size; pending = p.book.place; findID = p.find.id }
+        init(_ parent: FlowReader) { p = parent; token = p.jump; size = p.size; layout = p.layout; pending = p.book.place; findID = p.find.id }
+        static func layoutScript(_ layout: ReadingLayout) -> String {
+            let font = (try? JSONEncoder().encode(layout.cssFamily)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"Georgia,serif\""
+            return "readingLayout(\(font),\(layout.width),\(layout.lineHeight),'\(layout.align)')"
+        }
         func load(_ v: WKWebView, _ place: Place) {
             let place = p.book.clamped(place)
             pending = place
@@ -227,7 +310,7 @@ struct FlowReader: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard p.book.chapters.indices.contains(section), webView.url?.path == "/" + p.book.chapters[section].path else { return }
             ready = true
-            var script = "resize(\(size));restore(\(pending.character),\(pending.offset))"
+            var script = "\(Coordinator.layoutScript(layout));resize(\(size));restore(\(pending.character),\(pending.offset))"
             if let anchor = pendingAnchor,
                let data = try? JSONEncoder().encode(anchor),
                let literal = String(data: data, encoding: .utf8) {
@@ -297,11 +380,25 @@ struct FlowReader: NSViewRepresentable {
             c.size = size
             if c.ready { c.run(v, "var anchor=locate();resize(\(size));restore(anchor)") }
         }
+        if c.layout != layout {
+            c.layout = layout
+            if c.ready { c.run(v, "var readingAnchor=locate();\(Coordinator.layoutScript(layout));restore(readingAnchor)") }
+        }
         if c.findID != find.id {
             c.findID = find.id
             let config = WKFindConfiguration()
             config.wraps = true
-            v.find(find.text, configuration: config) { result in feedback(result.matchFound ? "" : "No match in section") }
+            config.backwards = !find.forward
+            config.caseSensitive = false
+            let query = (try? JSONEncoder().encode(find.text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+            v.find(find.text, configuration: config) { result in
+                guard result.matchFound else { feedback("No match in section"); return }
+                v.evaluateJavaScript("matchCount(\(query))", in: nil, in: c.world) { result in
+                    guard case .success(let value) = result else { return }
+                    let total = (value as? NSNumber)?.intValue ?? 0
+                    DispatchQueue.main.async { feedback(total > 0 ? "\(total) in this section" : "") }
+                }
+            }
         }
     }
 }

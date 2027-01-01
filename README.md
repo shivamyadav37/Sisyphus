@@ -66,17 +66,54 @@ The script builds and signs a local app for your Mac. Run the automated tests wi
 ./test.sh
 ```
 
+## Package a DMG
+
+`package.sh` turns the built app into a versioned drag-to-install disk image. It only uses tools that ship with macOS — `hdiutil`, `PlistBuddy`, and Finder scripting — so there is nothing to install.
+
+```sh
+./package.sh                # package the version currently in Info.plist
+./package.sh --version 0.2.0 --tag   # bump, build, package, and tag v0.2.0
+```
+
+The version lives in `Info.plist` (`CFBundleShortVersionString` / `CFBundleVersion`) and becomes part of the file name:
+
+```sh
+dist/Sisyphus-0.2.0.dmg
+dist/Sisyphus-0.2.0.dmg.sha256
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--version x.y.z` | Writes the version into `Info.plist` before building |
+| `--no-build` | Packages the existing `dist/Sisyphus.app` without rebuilding |
+| `--no-layout` | Skips the Finder window arrangement |
+| `--tag` | Creates an annotated `v<version>` git tag |
+
+The image opens as a 660×420 window with the parchment backdrop from `assets/dmg-background.png`, the app icon on the left, an `Applications` drop target on the right, and an arrow between them. Regenerate the backdrop with:
+
+```sh
+swift Tools/make_dmg_background.swift assets/dmg-background.png
+```
+
+Arranging the window needs Finder Automation permission for your terminal. If that is refused, the script prints a warning and the image is still built, just with the default icon layout.
+
 ## Reading
 
 Press **⌘O** to import books, or drop them onto the window. Search the library by title or author. Opening the same file again returns you to its saved position.
 
 | Action | Shortcut |
 | --- | --- |
+| Next page or section | →, Space, or ⌘→ |
+| Previous page or section | ←, ⇧Space, or ⌘← |
 | Find text in the PDF or current EPUB section | ⌘F |
 | Bookmark your position | ⌘D |
-| Increase or decrease zoom or text size | ⌘= or ⌘− |
-| Move to the previous or next page or section | ⌘← or ⌘→ |
+| Go to a page | ⌘G |
+| Increase or decrease zoom or text size | ⌘+ or ⌘− |
+| Back to actual size | ⌘0 |
 | Return to the library | ⌘[ |
+| Settings / keyboard shortcuts | ⌘, / ⌘/ |
+
+Pages turn on the bare arrow keys and Space, the way they do in Apple Books and Kindle — the keys are ignored while you are typing in a search or page-number field. The library card for each book shows a progress bar and percentage, and the sort button beside the search field switches between Recently read, Title, and Author. Removing a book asks first, and Reveal in Finder shows its stored copy.
 
 Use the theme menu in the reader toolbar or library sidebar to choose Parchment, Dark, Sepia, Solarized, Midnight, or High Contrast. A Custom theme also lets you choose page, sidebar, text, and accent colors with macOS color pickers. Themes apply to PDFs, including scanned pages, and EPUB/text content. Sisyphus remembers the theme and custom colors across launches.
 
