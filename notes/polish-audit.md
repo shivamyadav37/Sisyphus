@@ -3,9 +3,8 @@
 A review of the reader as it stands, compared with Apple Books, Kindle for Mac,
 Calibre's viewer, Thorium, Skim, and Foliate. Ordered by impact per unit of work.
 
-> **Status:** section A (A1–A10) is implemented — see the View menu, Settings (⌘,),
-the Find bar counter, the go-to-page field, the library progress bars, and the sort
-button. Sections B and C are still open.
+> **Status:** section A (A1–A10), plus B1 (contents sidebar) and B2 (typography
+controls), are implemented. Remaining: B3–B8 and section C.
 
 ## Already solid
 

@@ -106,6 +106,7 @@ Press **⌘O** to import books, or drop them onto the window. Search the library
 | Next page or section | →, Space, or ⌘→ |
 | Previous page or section | ←, ⇧Space, or ⌘← |
 | Find text in the PDF or current EPUB section | ⌘F |
+| Table of contents | ⌘T |
 | Bookmark your position | ⌘D |
 | Go to a page | ⌘G |
 | Increase or decrease zoom or text size | ⌘+ or ⌘− |
@@ -114,6 +115,10 @@ Press **⌘O** to import books, or drop them onto the window. Search the library
 | Settings / keyboard shortcuts | ⌘, / ⌘/ |
 
 Pages turn on the bare arrow keys and Space, the way they do in Apple Books and Kindle — the keys are ignored while you are typing in a search or page-number field. The library card for each book shows a progress bar and percentage, and the sort button beside the search field switches between Recently read, Title, and Author. Removing a book asks first, and Reveal in Finder shows its stored copy.
+
+The **Contents** sidebar (⌘T) lists EPUB chapters and, for PDFs, the document's own outline, indented by depth, with the section you are reading highlighted and scrolled into view. Click a row to jump.
+
+Reflowable books also take typography settings from **Settings** (⌘,): font family (Georgia, Charter, Palatino, or System Sans), line spacing, page width, and left or justified alignment. Changes apply instantly without reloading the chapter.
 
 Use the theme menu in the reader toolbar or library sidebar to choose Parchment, Dark, Sepia, Solarized, Midnight, or High Contrast. A Custom theme also lets you choose page, sidebar, text, and accent colors with macOS color pickers. Themes apply to PDFs, including scanned pages, and EPUB/text content. Sisyphus remembers the theme and custom colors across launches.
 
